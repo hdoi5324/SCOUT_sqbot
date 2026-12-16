@@ -177,7 +177,6 @@ class Scout(MediaAnnotator):
     def __init__(
         self,
         odal_config: str,
-        model_path: str,
         assessed_label_id: int,
         store_dir: str = ".odal",
         round_size: int | None = None,
@@ -189,9 +188,10 @@ class Scout(MediaAnnotator):
         **annotator_args,
     ):
         """`odal_config`: the method (detector, training, selection, suggestion threshold), a
-        path relative to this package (eg: ``scout_cus.yaml``); `model_path`: the SAM3 checkpoint
-        (the runbot.yaml's ``model_file``, fetched into the model store), whose folder also holds
-        the config's detector weights; `assessed_label_id`: the label of the
+        path relative to this package (eg: ``scout_cus.yaml``); its pretrained weights are the
+        runbot.yaml's ``weights`` (``self.weights``, fetched into the model store when first used):
+        ``detector`` (YOLO, every round) and ``segmenter`` (SAM3, round 0's suggestions);
+        `assessed_label_id`: the label of the
         whole-image annotation that marks an image S (eg: *Image assessed*); `round_size`:
         overrides the config's round size from round 1; `round0_size`: round 0's; `test_set_id`: the optional reference test set T,
         kept for the annotation set (blank keeps it, an id replaces it, ``none`` clears it);
@@ -202,10 +202,6 @@ class Scout(MediaAnnotator):
         super().__init__(**annotator_args)
         path = Path(odal_config)
         self.cfg = yaml.safe_load((path if path.is_absolute() else PACKAGE / path).read_text())
-        weights = Path(self.cfg["model"]["weights"])
-        if not weights.is_absolute():  # SCOUT's weights folder, beside the SAM3 checkpoint
-            self.cfg["model"]["weights"] = str(Path(model_path).parent / weights)
-        self.cfg["p"]["detector"]["method"]["sam3"]["checkpoint_path"] = str(model_path)
         if round_size:
             self.cfg["al"]["acquisition"]["size"] = int(round_size)
         if round0_size:
@@ -370,6 +366,7 @@ class Scout(MediaAnnotator):
             self._test_coco(host_dir, classes) if self.test_set_id and r else (None, {}, [])
         )
         cfg = {**self.cfg, "dataset": {"root": str(host_dir)}, "output_dir": str(run_dir)}
+        cfg["model"] = {**cfg["model"], "weights": self.weights["detector"]}
         if not r and cfg["al"]["initial"]["strategy"] == "typiclust":
             features = self._pool_features(pool, images, host_dir, run_dir)
             initial = {**cfg["al"]["initial"], "features": str(features)}
@@ -778,6 +775,7 @@ class Scout(MediaAnnotator):
         from odal.fewshot import run_sam3fsod  # extra fsod
 
         det = self.cfg["p"]["detector"]
+        det["method"]["sam3"]["checkpoint_path"] = self.weights["segmenter"]
         support, skipped = to_coco(
             [images[i] for i in exemplars], {i: self.points[i] for i in exemplars}, classes
         )

@@ -1,13 +1,13 @@
 # SCOUT on a Squidle+ annotation set (docs/Squidle_Plan.md, phase D): YOLO26s, CUS v0.2 with
 # alpha 0.5, as configs/al/udd_yolo26s_cusv2_a050.yaml (D49) without the simulation's dataset,
 # val, budget and W&B settings. The bot sets dataset.root and output_dir. It ships with the bot
-# (package data): its weights are in SCOUT's weights folder in the model store, next to the SAM3
-# checkpoint the framework fetches (runbot.yaml model_file). Round sizes can be overridden per run.
+# (package data); its pretrained weights are the runbot.yaml's `weights` (the model store, fetched
+# when first used). Round sizes can be overridden per run.
 dataset:
   root: null  # set by the bot: its image cache
 model:
   arch: yolo
-  weights: yolo26s.pt  # in SCOUT's weights folder; Ultralytics downloads it there if missing
+  weights: null  # set by the bot: the runbot.yaml's weights.detector (yolo26s.pt, Ultralytics v8.4.0)
 train:  # passed verbatim to Ultralytics model.train(); seed is set from al.seed
   epochs: 46  # fixed E per round, whatever |L| (D30)
   patience: 0
@@ -46,7 +46,7 @@ p:  # round 0's suggestions, when the set has exemplars (E): SAM3-FSOD via odal.
     method:
       device: cuda
       sam3:
-        checkpoint_path: null  # set by the bot: the runbot.yaml's model_file (sam3.pt, facebook/sam3)
+        checkpoint_path: null  # set by the bot: the runbot.yaml's weights.segmenter (facebook/sam3)
         confidence_threshold: 0.1
         combine_prompts: mean_ex_embed_per_image
         encode_text: true
