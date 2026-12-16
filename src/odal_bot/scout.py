@@ -47,7 +47,7 @@ from sqbot_framework.apply import post_new_points
 from sqbot_framework.context import AnnotationContext, AnnotationCounts
 from sqbot_framework.dry_run import DryRunAPI
 from sqbot_framework.media_annotator import MediaAnnotator
-from sqbot_framework.payloads import create_annotation_polygon_with_label_id
+from sqbot_framework.provenance import provenance
 from sqbot_framework.registry import Registry
 from sqbot_framework.store import OverlayStore
 from sqbot_framework.validation import (
@@ -386,7 +386,9 @@ class Scout(MediaAnnotator):
         if boxes:
             suggestion_set = self._round_suggestion_set(r)
         # suggestions first, then the flags
-        self._post_suggestions(boxes, images, ctx.base_annotation_set_id, suggestion_set)
+        self._post_suggestions(
+            boxes, images, ctx.base_annotation_set_id, suggestion_set, f"round-{r}"
+        )
         for media_id in chosen:
             mark_selected(
                 self.sqapi, ctx.base_annotation_set_id, media_id, self.assessed_label_id, r
@@ -555,31 +557,37 @@ class Scout(MediaAnnotator):
             self.annotator_info = info
 
     def _post_suggestions(
-        self, boxes: dict, images: dict, base_id: int, suggestion_set: dict | None
+        self, boxes: dict, images: dict, base_id: int, suggestion_set: dict | None, version: str
     ) -> None:
         """Write `boxes` (media id -> suggestion outlines) as new points in the suggestion set
-        (in a preview, recorded only: they go to the base set, as the preview draws them)."""
+        (in a preview, recorded only: they go to the base set, as the preview draws them). Labels
+        are the set's own label ids (no label map) and carry the run's provenance, with `version`
+        (the round, eg ``round-3``) as ``data.bot.version``."""
         set_id = suggestion_set["id"] if suggestion_set else base_id
-        for media_id, found in boxes.items():
-            img = images[media_id]
-            new_points = [  # labels carry the run's provenance (data.bot), added by the framework
-                create_annotation_polygon_with_label_id(
-                    b["label_id"],
-                    b["polygon"],
-                    likelihood=round(b["score"], 4),
-                    width=img["width"],
-                    height=img["height"],
+        self.register_identity_label_codes(
+            {b["label_id"] for found in boxes.values() for b in found}
+        )
+        with provenance(self.provenance_model(), version):
+            for media_id, found in boxes.items():
+                img = images[media_id]
+                new_points = [
+                    self.create_annotation_label_point_px(
+                        b["label_id"],
+                        likelihood=round(b["score"], 4),
+                        polygon=b["polygon"],
+                        width=img["width"],
+                        height=img["height"],
+                    )
+                    for b in found
+                ]
+                post_new_points(
+                    self.sqapi,
+                    new_points,
+                    media_id=media_id,
+                    base_annotation_set_id=base_id,
+                    annotation_set_id=set_id,
+                    point_annotation_set_id=set_id,
                 )
-                for b in found
-            ]
-            post_new_points(
-                self.sqapi,
-                new_points,
-                media_id=media_id,
-                base_annotation_set_id=base_id,
-                annotation_set_id=set_id,
-                point_annotation_set_id=set_id,
-            )
 
     def _preview(self, ctx: AnnotationContext) -> None:
         """A preview (a dry run on a few sampled images): the active round's detector (the latest
@@ -603,7 +611,7 @@ class Scout(MediaAnnotator):
         torch.cuda.empty_cache()
         threshold = self.cfg["suggest"]["threshold"]
         boxes = suggestions(records, threshold)
-        self._post_suggestions(boxes, images, ctx.base_annotation_set_id, None)
+        self._post_suggestions(boxes, images, ctx.base_annotation_set_id, None, version)
         on = card["round"]["trained_on"]
         n = sum(len(b) for b in boxes.values())
         return self._report(
