@@ -1,0 +1,21 @@
+{
+  "repository": "od-active-learning",
+  "commit": "783611522594e2dad00cb34998a445bc9b7dc316",
+  "dirty": false,
+  "manifest": [
+    "src/odal/__init__.py",
+    "src/odal/acquisition.py",
+    "src/odal/al.py",
+    "src/odal/cli.py",
+    "src/odal/datasets.py",
+    "src/odal/detector.py",
+    "src/odal/evaluate.py",
+    "src/odal/features.py",
+    "src/odal/fewshot.py",
+    "src/odal_squidle/__init__.py",
+    "src/odal_squidle/coco.py",
+    "src/odal_bot/__init__.py",
+    "src/odal_bot/scout.py",
+    "src/odal_bot/scout_cus.yaml"
+  ]
+}

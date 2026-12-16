@@ -1,0 +1,36 @@
+# SCOUT_sqbot: SCOUT, object-detection active learning for SQUIDLE+, as acfr-sqbot installs it.
+# src/ is exported from the canonical repository (od-active-learning,
+# scripts/export_to_scout_sqbot.py): never edit it here. This file and the README are owned here.
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scout-sqbot"
+version = "0.1.0"
+description = "SCOUT: object-detection active learning on a SQUIDLE+ annotation set (an acfr-sqbot bot)"
+requires-python = ">=3.10,<3.13"
+# torch and torchvision come from acfr-sqbot (its CUDA index): no index or version pinned here.
+# sqbot_framework and bots.al_state come from acfr-sqbot too.
+dependencies = [
+    "numpy",
+    "pillow",
+    "pycocotools",
+    "pyyaml",
+    "scikit-learn",
+    "torch",
+    "torchvision",
+    "ultralytics>=8.4",
+]
+
+[project.optional-dependencies]
+# Round 0's few-shot suggestions from exemplars (SAM3-FSOD). SAM3-FSOD requires sam3 by an
+# unpinned git URL: pin it in the installing project's override-dependencies to
+# sam3 @ git+https://github.com/facebookresearch/sam3@46957e47805eaa273f4aa7bbbd25a88bca9108ce
+fsod = ["sam3-fsod @ git+https://github.com/hdoi5324/SAM3-FSOD@ebe6ebe05baad51b689294f708cb273bb863f6bc"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+odal_bot = ["*.yaml"]  # SCOUT's method config
