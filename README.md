@@ -18,7 +18,7 @@ How to use SCOUT, its options and the annotation loop: the model's README in acf
 | `odal` | The method's runtime: training and prediction (YOLO), selection (CUS, TypiClust), test-set scoring, DINOv2 features, SAM3-FSOD |
 
 `src/` is **exported** from the canonical research repository (od-active-learning,
-`scripts/export_to_scout_sqbot.py`); `EXPORT.json` records the commit it came from. Don't edit
+`scripts/export_satellite.py scout_sqbot`); `EXPORT.json` records the commit it came from. Don't edit
 `src/` here: change it there and export again. This README, `pyproject.toml` and `.gitignore` are
 owned here.
 

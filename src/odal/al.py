@@ -9,8 +9,8 @@ al.checkpoint=best keeps the val-selected epoch (early stopping via train.patien
 al.lr0_from_round = {round: n, lr0: x} trains rounds r >= n with peak learning rate x instead of
 train.lr0 (warmup and the rest of the schedule unchanged; D44).
 
-A round is built from steps the Squidle+ bot reuses in deployment order (docs/Squidle_Plan.md,
-phase C): `draw` selects from the pool, `round_config` + `train_m` train M on the labelled
+A round is built from steps the deployed bot (SCOUT on an annotation platform) reuses in
+deployment order: `draw` selects from the pool, `round_config` + `train_m` train M on the labelled
 images, `predict_pool` runs M on the unlabelled ones for the next selection. Only `run_round`
 adds the simulation: the oracle that reveals ground truth, val evaluation, cost and logging.
 
@@ -174,9 +174,9 @@ def deploy_round(
     pool: list[int],
     test: dict | None = None,
 ) -> dict:
-    """SCOUT's round r on a live annotation set (docs/Squidle_Plan.md, phase D): no oracle, no
-    val set. `labelled` is every reviewed image (L), `pool` the unlabelled ones (U), both sorted;
-    `coco` holds L's annotations.
+    """SCOUT's round r on a live annotation set (the deployed bot): no oracle, no val set.
+    `labelled` is every reviewed image (L), `pool` the unlabelled ones (U), both sorted; `coco`
+    holds L's annotations.
 
     For r >= 1, round r-1's images have just been reviewed: train M on L and predict the pool in
     round r-1's directory, as the simulation's round r-1 does, then draw round r. Round 0 only
@@ -273,7 +273,7 @@ def run_round(
         **trained,
         "gpu": torch.cuda.get_device_name() if torch.cuda.is_available() else None,
     }
-    import wandb  # simulation logging only: the Squidle+ bot imports this module without it
+    import wandb  # simulation logging only: the deployed bot imports this module without it
 
     wandb.log(
         {

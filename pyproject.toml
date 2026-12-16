@@ -1,6 +1,6 @@
 # SCOUT_sqbot: SCOUT, object-detection active learning for SQUIDLE+, as acfr-sqbot installs it.
 # src/ is exported from the canonical repository (od-active-learning,
-# scripts/export_to_scout_sqbot.py): never edit it here. This file and the README are owned here.
+# scripts/export_satellite.py scout_sqbot): never edit it here. This file and the README are owned here.
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
