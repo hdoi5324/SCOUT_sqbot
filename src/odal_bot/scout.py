@@ -751,10 +751,11 @@ class Scout(MediaAnnotator):
         self, pool: list[int], images: dict[int, dict], host_dir: Path, run_dir: Path
     ) -> Path:
         """Round 0's TypiClust features: DINOv2 embeddings of the pool's images, as odal-features
-        makes them (D51), in a feature cache under rounds/r00/features."""
+        makes them (D51), in a feature cache under round0/features (outside rounds/: round 1
+        trains in rounds/r00 and clears it first)."""
         from odal.features import MODEL, SIZE, embed, load_model
 
-        out = run_dir / "rounds" / "r00" / "features"
+        out = run_dir / "round0" / "features"
         out.mkdir(parents=True, exist_ok=True)
         model, weights = load_model()
         feats = embed(model, [host_dir / "images" / images[i]["file_name"] for i in pool])
@@ -779,7 +780,7 @@ class Scout(MediaAnnotator):
         """Round 0's suggestions: P (SAM3-FSOD, ``odal.fewshot``, the config's ``p``) conditioned on
         E (the exemplars' object annotations) on the chosen images, its boxes at or above
         ``p.threshold``; and E as used (images and boxes, without those left out). Its package
-        and predictions are kept in rounds/r00/p."""
+        and predictions are kept in round0/p."""
         from odal.fewshot import run_sam3fsod  # extra fsod
 
         det = self.cfg["p"]["detector"]
@@ -791,7 +792,7 @@ class Scout(MediaAnnotator):
             self.log.warning("Exemplars left out of E: %s", skipped)
         query = {"images": [images[i] for i in chosen], "annotations": []}
         query["categories"] = support["categories"]
-        pkg = run_dir / "rounds" / "r00" / "p"
+        pkg = run_dir / "round0" / "p"
         pkg.mkdir(parents=True, exist_ok=True)
         (pkg / "support.json").write_text(json.dumps(support))
         (pkg / "test_gt.json").write_text(json.dumps(query))
