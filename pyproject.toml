@@ -24,9 +24,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Round 0's few-shot suggestions from exemplars (SAM3-FSOD). SAM3-FSOD requires sam3 by an
-# unpinned git URL: pin it in the installing project's override-dependencies to
-# sam3 @ git+https://github.com/facebookresearch/sam3@46957e47805eaa273f4aa7bbbd25a88bca9108ce
+# Round 0's few-shot suggestions from exemplars (SAM3-FSOD). sam3 itself is unpinned: the installing
+# project's lock decides (version pins matter for the research repository's results, not here).
 fsod = ["sam3-fsod @ git+https://github.com/hdoi5324/SAM3-FSOD@ebe6ebe05baad51b689294f708cb273bb863f6bc"]
 
 [tool.setuptools.packages.find]
