@@ -66,8 +66,8 @@ from odal_squidle.coco import add_classes, suggestions, to_coco
 PACKAGE = Path(__file__).parent  # SCOUT's method config ships here (package data)
 
 # Read by export: what the per-image reads give (/api/media/<id>/annotations/<set>), as points.
-# The export has no annotation `data` (its round, {"al": {"round": N}}, and bot stamp); the round
-# is also in `comment` ("active learning round N").
+# Annotation `data` (its round, {"al": {"round": N}}, and bot stamp) isn't read: the round is
+# also in `comment` ("active learning round N").
 EXPORT_COLUMNS = [
     "id",
     "label.id",
@@ -335,7 +335,9 @@ class Scout(MediaAnnotator):
         host_dir = self.store / urlsplit(self.sqapi.host).netloc
         run_dir = host_dir / str(ctx.base_annotation_set_id)
         if isinstance(self.sqapi, DryRunAPI):  # a dry run trains and selects, but keeps nothing
-            tmp = Path(tempfile.mkdtemp(prefix="scout-dry-"))
+            # removed when the run's process ends (or the next run replaces it)
+            self._dry_dir = tempfile.TemporaryDirectory(prefix="scout-dry-")
+            tmp = Path(self._dry_dir.name)
             if run_dir.exists():
                 shutil.copytree(run_dir, tmp / "run")
             run_dir = tmp / "run"
@@ -468,7 +470,7 @@ class Scout(MediaAnnotator):
     def email_annotation_set_user(self, a: dict, counts: dict) -> None:
         """Email the annotation set's owner the run's outcome (in place of the framework's counts):
         when a round was selected, what to review and, with a test set, the scores so far. A dry
-        run's email (the framework sends it) says that nothing was saved. A preview sends none."""
+        run records it (its subject is in the dry-run summary). A preview sends none."""
         if self.preview:
             return
         dry = isinstance(self.sqapi, DryRunAPI)
@@ -499,14 +501,8 @@ class Scout(MediaAnnotator):
                 )
                 todo = "box every object of the classes you're annotating"
             body = (
-                (
-                    "<b>Dry run: nothing was saved.</b> No images were flagged and no boxes were "
-                    "written; this is what a real run would do.<br><br>\n"
-                    if dry
-                    else ""
-                )
-                + f"SCOUT {'would pick' if dry else 'has picked'} {summary['selected']} images in "
-                f'"<b>{set_name}</b>" and flag{"" if dry else "ged"} them for review{boxes}.<br><br>\n'
+                f"SCOUT has picked {summary['selected']} images in "
+                f'"<b>{set_name}</b>" and flagged them for review{boxes}.<br><br>\n'
                 f"For each flagged image: {todo}, then clear the flag (flags can be cleared in "
                 "bulk in the QA/QC screen). Run SCOUT again once no flagged images are left."
                 "<br><br>\n"
