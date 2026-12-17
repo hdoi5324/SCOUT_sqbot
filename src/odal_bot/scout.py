@@ -521,9 +521,7 @@ class Scout(MediaAnnotator):
         if n[X]:
             left_out += f"; {n[X]} excluded images (X) left out"
         if overlapping:
-            left_out += (
-                f"; {overlapping} suggested boxes left out (they overlap a box with the same label)"
-            )
+            left_out += f"; {overlapping} suggested boxes left out (they overlap an existing box)"
         # scores are comparable only on one test set: show this test set's rounds
         test_rounds = [rd for rd in state["rounds"] if rd.get("test_set_id") == self.test_set_id]
         self._report(
@@ -648,20 +646,17 @@ class Scout(MediaAnnotator):
 
     def _new_boxes(self, boxes: dict, images: dict) -> tuple[dict, int]:
         """`boxes` (media id -> suggestion outlines, in pixels) less those that overlap a box or
-        polygon already in the base set with the same label (IoU with its bounding box, as the
-        detector learns it, at or above the bots' ``iou_threshold``, 0.5), so suggestions don't
-        double up what people have drawn. Points without an outline are ignored. Returns the boxes left (only images that have some) and
-        how many were left out."""
+        polygon already in the base set, whatever its label (IoU with its bounding box, as the
+        detector learns it, at or above the bots' ``iou_threshold``, 0.5): one object, one box,
+        so suggestions don't double up what people have drawn. Points without an outline are
+        ignored. Returns the boxes left (only images that have some) and how many were left out."""
         kept, left_out = {}, 0
         for media_id, found in boxes.items():
             w, h = images[media_id]["width"], images[media_id]["height"]
             drawn = [
-                (
-                    {a.get("label_id") for a in p.get("annotations") or []},
-                    _shape(
-                        [[(p["x"] + dx) * w, (p["y"] + dy) * h] for dx, dy in p["data"]["polygon"]]
-                    ).envelope,
-                )
+                _shape(
+                    [[(p["x"] + dx) * w, (p["y"] + dy) * h] for dx, dy in p["data"]["polygon"]]
+                ).envelope
                 for p in self.points.get(media_id, [])
                 if p.get("x") is not None and len((p.get("data") or {}).get("polygon") or []) >= 3
             ]
@@ -669,9 +664,8 @@ class Scout(MediaAnnotator):
                 b
                 for b in found
                 if not any(
-                    b["label_id"] in labels
-                    and polygon_iou(_shape(b["polygon"]), shape) >= self.iou_threshold
-                    for labels, shape in drawn
+                    polygon_iou(_shape(b["polygon"]), shape) >= self.iou_threshold
+                    for shape in drawn
                 )
             ]
             left_out += len(found) - len(new)
@@ -777,11 +771,7 @@ class Scout(MediaAnnotator):
         return self._report(
             f"Predict only: {version}'s detector on {len(pool)} U images: {n} boxes at or above "
             f"{self.cfg['suggest']['threshold']:g} on {len(boxes)} of them ({counts})"
-            + (
-                f"; {overlapping} left out (they overlap a box with the same label)"
-                if overlapping
-                else ""
-            ),
+            + (f"; {overlapping} left out (they overlap an existing box)" if overlapping else ""),
             predicted=len(pool),
             predicted_images=len(boxes),
             suggestions=n,
