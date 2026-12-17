@@ -66,14 +66,14 @@ from odal_squidle.coco import add_classes, suggestions, to_coco
 PACKAGE = Path(__file__).parent  # SCOUT's method config ships here (package data)
 
 # Read by export: what the per-image reads give (/api/media/<id>/annotations/<set>), as points.
-# Annotation `data` (its round, {"al": {"round": N}}, and bot stamp) isn't read: the round is
-# also in `comment` ("active learning round N").
+# Annotation `data` carries the record: a flag's round ({"al": {"round": N}}) and a box's bot
+# stamp ({"bot": {"model", "version"}}); `comment` is only for people.
 EXPORT_COLUMNS = [
     "id",
     "label.id",
     "needs_review",
     "likelihood",
-    "comment",
+    "data",
     "point.id",
     "point.x",
     "point.y",
@@ -86,7 +86,7 @@ MEDIA_COLUMNS = ["id", "key", "path_best", "timestamp_start"]
 def export_points(rows: list[dict]) -> dict[int, list[dict]]:
     """An annotation set export's rows (one per annotation) as each media item's points, in the
     form ``/api/media/<id>/annotations/<set>`` returns them: ``id, x, y, data.polygon`` (offsets
-    from x, y) and ``annotations`` (``label_id, needs_review, likelihood, comment``); a whole-image
+    from x, y) and ``annotations`` (``label_id, needs_review, likelihood, data``); a whole-image
     point has no x, y."""
     points: dict[int, dict[int, dict]] = {}
     for a in rows:
@@ -107,7 +107,7 @@ def export_points(rows: list[dict]) -> dict[int, list[dict]]:
                 "label_id": (a.get("label") or {}).get("id"),
                 "needs_review": a.get("needs_review", False),
                 "likelihood": a.get("likelihood"),
-                "comment": a.get("comment", ""),
+                "data": a.get("data") or {},
             }
         )
     return {m: list(pts.values()) for m, pts in points.items()}
