@@ -43,9 +43,11 @@ import torch
 import yaml
 from bots.al_state import L, S, U, X, image_state, mark_selected
 from PIL import Image
+from shapely.geometry import Polygon
 from sqbot_framework.apply import post_new_points
 from sqbot_framework.context import AnnotationContext, AnnotationCounts
 from sqbot_framework.dry_run import DryRunAPI
+from sqbot_framework.matching import polygon_iou
 from sqbot_framework.media_annotator import MediaAnnotator
 from sqbot_framework.provenance import provenance
 from sqbot_framework.registry import Registry
@@ -207,6 +209,12 @@ def kept_active(entry: dict, active: dict) -> str | None:
     )
 
 
+def _shape(ring: list[list[float]]) -> Polygon:
+    """An outline as a valid shapely polygon (a self-crossing outline is repaired)."""
+    shape = Polygon(ring)
+    return shape if shape.is_valid else shape.buffer(0)
+
+
 class Scout(MediaAnnotator):
     def __init__(
         self,
@@ -219,6 +227,7 @@ class Scout(MediaAnnotator):
         excluded_label_id: int | None = None,
         suggest_threshold: float | None = None,
         p_threshold: float | None = None,
+        mode: str = "train",
         **annotator_args,
     ):
         """`odal_config`: the method (detector, training, selection, suggestion threshold), a
@@ -232,8 +241,13 @@ class Scout(MediaAnnotator):
         `excluded_label_id`: a whole-image label that leaves an image out (X), flagged or not;
         `suggest_threshold`: overrides the config's suggestion threshold (M's boxes at or above
         it are suggested; test-set precision and recall are reported at it); `p_threshold`:
-        overrides the config's threshold for round 0's SAM3-FSOD suggestions."""
+        overrides the config's threshold for round 0's SAM3-FSOD suggestions; `mode`: ``train``
+        (a round) or ``predict`` (the active round's detector suggests boxes on every U image;
+        nothing is trained, picked or flagged)."""
         super().__init__(**annotator_args)
+        if mode not in ("train", "predict"):
+            raise ValueError(f"mode must be train or predict, not {mode!r}")
+        self.mode = mode
         path = Path(odal_config)
         self.cfg = yaml.safe_load((path if path.is_absolute() else PACKAGE / path).read_text())
         if round_size:
@@ -327,7 +341,7 @@ class Scout(MediaAnnotator):
             return self._preview(ctx)
         n = Counter(self.states.values())
         counts = f"{n[U]} U, {n[S]} S, {n[L]} L" + (f", {n[X]} X (excluded)" if n[X] else "")
-        if n[S]:
+        if n[S] and self.mode == "train":
             return self._report(
                 f"{counts}: waiting for {n[S]} S images to be reviewed", waiting=n[S]
             )
@@ -365,6 +379,8 @@ class Scout(MediaAnnotator):
             counts += f" ({len(excluded)} of them in the test set, left out)"
         if not pool:
             return self._report(f"{counts}: every image is labelled")
+        if self.mode == "predict":
+            return self._predict(ctx, registry, pool, counts)
 
         host_dir = self.store / urlsplit(self.sqapi.host).netloc
         run_dir = host_dir / str(ctx.base_annotation_set_id)
@@ -419,8 +435,9 @@ class Scout(MediaAnnotator):
             boxes = suggestions(records, self.cfg["suggest"]["threshold"])
         elif exemplars:  # round 0: P conditioned on E
             boxes, used = self._p_suggestions(exemplars, chosen, images, classes, host_dir, run_dir)
+        boxes, overlapping = self._new_boxes(boxes, images)
         if boxes:
-            suggestion_set = self._round_suggestion_set(r)
+            suggestion_set = self._suggestion_set(f"round {r}")
         # suggestions first, then the flags
         self._post_suggestions(
             boxes, images, ctx.base_annotation_set_id, suggestion_set, f"round-{r}"
@@ -487,6 +504,10 @@ class Scout(MediaAnnotator):
             )
         if n[X]:
             left_out += f"; {n[X]} excluded images (X) left out"
+        if overlapping:
+            left_out += (
+                f"; {overlapping} suggested boxes left out (they overlap a box with the same label)"
+            )
         # scores are comparable only on one test set: show this test set's rounds
         test_rounds = [rd for rd in state["rounds"] if rd.get("test_set_id") == self.test_set_id]
         self._report(
@@ -544,6 +565,23 @@ class Scout(MediaAnnotator):
                 "bulk in the QA/QC screen). Run SCOUT again once no flagged images are left."
                 "<br><br>\n"
             )
+        elif "predicted" in summary:
+            subject = (
+                f"SCOUT{' (dry run)' if dry else ''}: {summary['suggestions']} suggested boxes "
+                f"from {summary['version']}'s detector"
+            )
+            where = (
+                f' in the suggestion set "{html.escape(summary["suggestion_set"])}"'
+                if summary.get("suggestion_set")
+                else ""
+            )
+            body = (
+                f"SCOUT ran {summary['version']}'s detector on the {summary['predicted']} "
+                f'unlabelled images in "<b>{set_name}</b>" and suggested '
+                f"{summary['suggestions']} boxes on {summary['predicted_images']} of them{where}. "
+                "No images were picked or flagged. Accept, correct or reject the suggestions in "
+                "QA/QC; accepting them doesn't mark an image as reviewed (<i>Image assessed</i>).<br><br>\n"
+            )
         elif "waiting" in summary:
             subject = f"SCOUT{' (dry run)' if dry else ''}: no new round, images still flagged"
             body = (
@@ -577,19 +615,53 @@ class Scout(MediaAnnotator):
 
     def suggestion_set_for(self, parent_data: dict) -> dict:
         """The framework's suggestion set, made before the media loop, is replaced by one per
-        round, made when the round's suggestions are written (``_round_suggestion_set``); the
+        round, made when the round's suggestions are written (``_suggestion_set``); the
         media loop reads the base set."""
         self._base_set = parent_data
         return parent_data
 
-    def _round_suggestion_set(self, r: int) -> dict:
-        """A new suggestion set for round r, named "<bot name> round r", by sqapi's own call."""
+    def _suggestion_set(self, title: str) -> dict:
+        """A new suggestion set named "<bot name> <title>" (eg: "SCOUT round 3"), by sqapi's own
+        call."""
         info = self.annotator_info
-        self.annotator_info = {**info, "name": f"{info.get('name') or 'SCOUT'} round {r}"}
+        self.annotator_info = {**info, "name": f"{info.get('name') or 'SCOUT'} {title}"}
         try:
             return self.create_supplemental_annotation_set(parent_data=self._base_set)
         finally:
             self.annotator_info = info
+
+    def _new_boxes(self, boxes: dict, images: dict) -> tuple[dict, int]:
+        """`boxes` (media id -> suggestion outlines, in pixels) less those that overlap a box or
+        polygon already in the base set with the same label (IoU with its bounding box, as the
+        detector learns it, at or above the bots' ``iou_threshold``, 0.5), so suggestions don't
+        double up what people have drawn. Points without an outline are ignored. Returns the boxes left (only images that have some) and
+        how many were left out."""
+        kept, left_out = {}, 0
+        for media_id, found in boxes.items():
+            w, h = images[media_id]["width"], images[media_id]["height"]
+            drawn = [
+                (
+                    {a.get("label_id") for a in p.get("annotations") or []},
+                    _shape(
+                        [[(p["x"] + dx) * w, (p["y"] + dy) * h] for dx, dy in p["data"]["polygon"]]
+                    ).envelope,
+                )
+                for p in self.points.get(media_id, [])
+                if p.get("x") is not None and len((p.get("data") or {}).get("polygon") or []) >= 3
+            ]
+            new = [
+                b
+                for b in found
+                if not any(
+                    b["label_id"] in labels
+                    and polygon_iou(_shape(b["polygon"]), shape) >= self.iou_threshold
+                    for labels, shape in drawn
+                )
+            ]
+            left_out += len(found) - len(new)
+            if new:
+                kept[media_id] = new
+        return kept, left_out
 
     def _post_suggestions(
         self, boxes: dict, images: dict, base_id: int, suggestion_set: dict | None, version: str
@@ -624,35 +696,79 @@ class Scout(MediaAnnotator):
                     point_annotation_set_id=set_id,
                 )
 
-    def _preview(self, ctx: AnnotationContext) -> None:
-        """A preview (a dry run on a few sampled images): the active round's detector (the latest
-        round's, or the one chosen in the Versions panel) on them, its boxes at or above the
-        suggestion threshold as suggestions to draw. No training, selection, flags or state change."""
-        host_dir = self.store / urlsplit(self.sqapi.host).netloc
-        registry = self.version_registry(ctx.base_annotation_set_id)
+    def _active_boxes(self, registry, ids: list[int], host_dir: Path):
+        """The active round's detector (the latest round's, unless another was chosen in the
+        Rounds panel) on images `ids`: its version, card, the images and its boxes at or above
+        the suggestion threshold; or None if that round has no detector (round 0)."""
         version = registry.active
         weights = version and registry.file_path(version, "weights.pt")
         if not weights:
-            return self._report(
-                f"Preview: {version or 'no round yet'} has no detector: SCOUT trains its first one "
-                "from round 0's reviewed images, when it picks round 1"
-            )
+            return None
         card = registry.card(version)
-        ids = sorted(self.media)
         images = self._download([self.media[i] for i in ids], host_dir)
         coco = {"images": [images[i] for i in ids], "annotations": []}
         cfg = {**self.cfg, "dataset": {"root": str(host_dir)}}
         records = detector.predict(cfg, weights, coco, {"classes": card["classes"]}, ids)
         torch.cuda.empty_cache()
-        threshold = self.cfg["suggest"]["threshold"]
-        boxes = suggestions(records, threshold)
+        return version, card, images, suggestions(records, self.cfg["suggest"]["threshold"])
+
+    def _preview(self, ctx: AnnotationContext) -> None:
+        """A preview (a dry run on a few sampled images): the active round's detector on them,
+        its boxes as suggestions to draw. No training, selection, flags or state change."""
+        host_dir = self.store / urlsplit(self.sqapi.host).netloc
+        registry = self.version_registry(ctx.base_annotation_set_id)
+        ids = sorted(self.media)
+        found = self._active_boxes(registry, ids, host_dir)
+        if found is None:
+            return self._report(
+                f"Preview: {registry.active or 'no round yet'} has no detector: SCOUT trains its "
+                "first one from round 0's reviewed images, when it picks round 1"
+            )
+        version, card, images, boxes = found
         self._post_suggestions(boxes, images, ctx.base_annotation_set_id, None, version)
         on = card["round"]["trained_on"]
         n = sum(len(b) for b in boxes.values())
         return self._report(
             f"Preview: {version}'s detector (trained on {on['images']} images, {on['boxes']} "
             f"boxes) on {len(ids)} images: "
-            f"{n} boxes at or above {threshold:g}"
+            f"{n} boxes at or above {self.cfg['suggest']['threshold']:g}"
+        )
+
+    def _predict(self, ctx: AnnotationContext, registry, pool: list[int], counts: str) -> None:
+        """Predict only: the active round's detector on every U image (test-set images left
+        out), its boxes in a new suggestion set ("SCOUT predictions, round-N"). Nothing is
+        trained, picked or flagged, and no round is saved: accepted boxes don't make an image
+        L (that still takes SCOUT picking it and a review)."""
+        host_dir = self.store / urlsplit(self.sqapi.host).netloc
+        found = self._active_boxes(registry, pool, host_dir)
+        if found is None:
+            return self._report(
+                f"{counts}: predict only needs a trained detector; "
+                f"{registry.active or 'no round yet'} has none (the first is trained in round 1)"
+            )
+        version, _, images, boxes = found
+        boxes, overlapping = self._new_boxes(boxes, images)
+        n = sum(len(b) for b in boxes.values())
+        set_name = None
+        if boxes:
+            suggestion_set = self._suggestion_set(f"predictions, {version}")
+            set_name = suggestion_set and suggestion_set.get("name")
+            self._post_suggestions(
+                boxes, images, ctx.base_annotation_set_id, suggestion_set, version
+            )
+        return self._report(
+            f"Predict only: {version}'s detector on {len(pool)} U images: {n} boxes at or above "
+            f"{self.cfg['suggest']['threshold']:g} on {len(boxes)} of them ({counts})"
+            + (
+                f"; {overlapping} left out (they overlap a box with the same label)"
+                if overlapping
+                else ""
+            ),
+            predicted=len(pool),
+            predicted_images=len(boxes),
+            suggestions=n,
+            suggestion_set=set_name,
+            version=version,
         )
 
     def _report(self, outcome: str, **extra) -> None:
