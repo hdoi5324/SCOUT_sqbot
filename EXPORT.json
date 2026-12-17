@@ -1,6 +1,6 @@
 {
   "repository": "od-active-learning",
-  "commit": "e15c463c8c9240a3548933725c1aca5ea5098b0b",
+  "commit": "7d131a0c9dd67ca54b296418f088ab3e2544450b",
   "dirty": false,
   "files": [
     "src/odal/__init__.py",

@@ -158,19 +158,53 @@ def save_round(
     created_by: int | None,
 ) -> None:
     """Save a round as version ``round-N`` (with its detector's weights, from round 1), make it
-    active and set the status note on what to do next."""
+    active unless the active round's detector scored better (``kept_active``) and set the status
+    note on what to do next. Returns why the active round was kept, or None."""
     r = entry["round"]
     version = f"round-{r}"
     files = {"weights.pt": weights} if weights else None
     with registry.lock():
+        active = registry.active
+        kept = kept_active(entry, registry.card(active)["round"]) if active else None
         registry.save(round_card(entry, classes, created_at, created_by), files, version=version)
-        registry.activate(version, f"round {r} picked")
+        if kept is None:
+            registry.activate(version, f"round {r} picked")
         registry.set_status(
             f"Round {r}: {len(entry['media_ids'])} images flagged for review on "
             f"{created_at[:16].replace('T', ' ')} UTC. Once they're all reviewed (flags cleared), "
             f"launch SCOUT for round {r + 1}; until then a run only reports how many are left. "
-            "Classes: " + ", ".join(c["name"] for c in classes) + "."
+            "Classes: "
+            + ", ".join(c["name"] for c in classes)
+            + "."
+            + (f" {kept}." if kept else "")
         )
+    return kept
+
+
+def kept_active(entry: dict, active: dict) -> str | None:
+    """Why the active round stays active in place of the new round ``entry`` (None: the new one
+    becomes active). Only when both were scored on the same test set and the new detector's mean
+    AP50 over the classes both learned (classes with test boxes) is lower: a new class doesn't
+    pull the comparison down. Selection always uses the new detector; this decides which one
+    previews use."""
+    new, old = entry.get("test") or {}, active.get("test") or {}
+    if not new or not old or entry.get("test_set_id") != active.get("test_set_id"):
+        return None
+    shared = sorted(
+        c
+        for c in set(new["AP50"]) & set(old["AP50"])
+        if np.isfinite(new["AP50"][c]) and np.isfinite(old["AP50"][c])
+    )
+    if not shared:
+        return None
+    n, o = (float(np.mean([ap[c] for c in shared])) for ap in (new["AP50"], old["AP50"]))
+    if n >= o:
+        return None
+    return (
+        f"Round {entry['round']}'s detector scored mean AP50 {n:.3f} on {', '.join(shared)}, "
+        f"below round {active['round']}'s {o:.3f}: round {active['round']} stays active "
+        "(previews use it)"
+    )
 
 
 class Scout(MediaAnnotator):
@@ -426,9 +460,10 @@ class Scout(MediaAnnotator):
             }
         )
         state_file.write_text(json.dumps(state, indent=1))
+        kept = None
         if not isinstance(self.sqapi, DryRunAPI):
             weights = run_dir / "rounds" / f"r{r - 1:02d}" / detector.CHECKPOINT if r else None
-            save_round(
+            kept = save_round(
                 self.version_registry(ctx.base_annotation_set_id),
                 state["rounds"][-1],
                 classes,
@@ -457,8 +492,10 @@ class Scout(MediaAnnotator):
         self._report(
             f"Round {r}: {trained}selected {len(chosen)} of {len(pool)} U images "
             f"({selection['strategy']}), {n_boxes} suggested boxes; flagged for review{left_out}"
+            + (f"; {kept}" if kept else "")
             + (f"\n{self._score_table(test_rounds)}" if scores else ""),
             round=r,
+            kept_active=kept,
             selected=len(chosen),
             suggestions=n_boxes,
             suggestion_set=set_name,
@@ -530,6 +567,8 @@ class Scout(MediaAnnotator):
             )
         if summary.get("test_rounds"):
             body += self._score_html(summary["test_rounds"])
+        if summary.get("kept_active"):
+            body += f"{html.escape(summary['kept_active'])}.<br><br>\n"
         first_name = html.escape(str((a.get("user") or {}).get("first_name") or ""))
         message = (
             f'Hi {first_name},<br><br>\n{body}Open the annotation set: <a href="{url}">{url}</a>'
