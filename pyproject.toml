@@ -2,13 +2,15 @@
 # src/ is exported from the canonical repository (od-active-learning,
 # scripts/export_satellite.py scout_sqbot): never edit it here. This file and the README are owned here.
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "scout-sqbot"
 version = "0.1.0"
 description = "SCOUT: object-detection active learning on a SQUIDLE+ annotation set (an acfr-sqbot bot)"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.10,<3.13"
 # torch and torchvision come from acfr-sqbot (its CUDA index): no index or version pinned here.
 # sqbot_framework and bots.al_state come from acfr-sqbot too.

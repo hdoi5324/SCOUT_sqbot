@@ -37,7 +37,20 @@ fetched from Hugging Face `facebook/sam3` on first use (the runbot.yaml's `model
 `HF_TOKEN` with access to the gated model), and Ultralytics downloads `yolo26s.pt` beside it. DINOv2
 comes through `torch.hub`.
 
-## Licences
+## Licence
 
-Ultralytics (YOLO) is AGPL-3.0. SAM3 has Meta's SAM licence; check both before offering SCOUT
-outside the project.
+Copyright (C) 2026 Heather Doig (ACFR, The University of Sydney).
+
+This repository is licensed under the GNU Affero General Public License v3.0 only
+(AGPL-3.0-only); see [LICENSE](LICENSE). SCOUT runs as a network service in the sqbot
+dashboard: if you run a modified version, the AGPL requires you to offer its users the source
+code.
+
+Third-party components, under their own licences:
+
+- **Ultralytics** (YOLO; SCOUT's detector): AGPL-3.0.
+- **SAM3** weights (round 0's few-shot suggestions, downloaded from Hugging Face, not distributed
+  here): Meta's SAM License; accept it on Hugging Face before use.
+- **SAM3-FSOD** (`sam3-fsod`, the `fsod` extra): Apache-2.0.
+- **DINOv2** (image features for TypiClust): Apache-2.0.
+- **sqapi**: MIT. **acfr-sqbot** (`sqbot_framework`, `bots.al_state`): see that repository.
