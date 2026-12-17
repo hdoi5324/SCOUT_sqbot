@@ -124,6 +124,7 @@ def round_card(entry: dict, classes: list[dict], created_at: str, created_by: in
         suggested = f"{suggested} (at {entry['suggest_threshold']:g})"
     summary = {
         "Picked": len(entry["media_ids"]),
+        "Detector": entry.get("detector"),
         "Trained on": trained and f"{trained['images']} ({trained['boxes']} boxes)",
         "Suggested": suggested,
         "Test set": entry.get("test_set_id"),
@@ -228,12 +229,15 @@ class Scout(MediaAnnotator):
         suggest_threshold: float | None = None,
         p_threshold: float | None = None,
         mode: str = "train",
+        detector: str = "yolo26s",
         **annotator_args,
     ):
         """`odal_config`: the method (detector, training, selection, suggestion threshold), a
         path relative to this package (eg: ``scout_cus.yaml``); its pretrained weights are the
         runbot.yaml's ``weights`` (``self.weights``, fetched into the model store when first used):
-        ``detector`` (YOLO, every round) and ``segmenter`` (SAM3, round 0's suggestions);
+        one per detector, by its name (eg: ``yolo26s``), and ``segmenter`` (SAM3, round 0's
+        suggestions); `detector`: which of the config's ``detectors`` this run trains (each round
+        records its own);
         `assessed_label_id`: the label of the
         whole-image annotation that marks an image S (eg: *Image assessed*); `round_size`:
         overrides the config's round size from round 1; `round0_size`: round 0's; `test_set_id`: the optional reference test set T,
@@ -250,6 +254,11 @@ class Scout(MediaAnnotator):
         self.mode = mode
         path = Path(odal_config)
         self.cfg = yaml.safe_load((path if path.is_absolute() else PACKAGE / path).read_text())
+        if detector not in self.cfg["detectors"]:
+            raise ValueError(
+                f"detector must be one of {list(self.cfg['detectors'])}, not {detector!r}"
+            )
+        self.detector = detector
         if round_size:
             self.cfg["al"]["acquisition"]["size"] = int(round_size)
         if round0_size:
@@ -417,8 +426,14 @@ class Scout(MediaAnnotator):
         test, unscored, test_labels = (
             self._test_coco(host_dir, classes) if self.test_set_id and r else (None, {}, [])
         )
-        cfg = {**self.cfg, "dataset": {"root": str(host_dir)}, "output_dir": str(run_dir)}
-        cfg["model"] = {**cfg["model"], "weights": self.weights["detector"]}
+        recipe = self.cfg["detectors"][self.detector]
+        cfg = {
+            **self.cfg,
+            **recipe,
+            "model": {**recipe["model"], "weights": self.weights[self.detector]},
+            "dataset": {"root": str(host_dir)},
+            "output_dir": str(run_dir),
+        }
         if not r and cfg["al"]["initial"]["strategy"] == "typiclust":
             features = self._pool_features(pool, images, host_dir, run_dir)
             initial = {**cfg["al"]["initial"], "features": str(features)}
@@ -473,6 +488,7 @@ class Scout(MediaAnnotator):
                 if r
                 else (self.cfg["p"]["threshold"] if exemplars else None),
                 "exemplars": used,  # E as P used it
+                "detector": self.detector if r else None,  # the detector this round trained
                 "test_set_id": self.test_set_id if scores else None,
             }
         )
@@ -707,7 +723,9 @@ class Scout(MediaAnnotator):
         card = registry.card(version)
         images = self._download([self.media[i] for i in ids], host_dir)
         coco = {"images": [images[i] for i in ids], "annotations": []}
-        cfg = {**self.cfg, "dataset": {"root": str(host_dir)}}
+        # the round's own detector; rounds from before detectors were recorded were all YOLO26s
+        recipe = self.cfg["detectors"][card["round"].get("detector") or "yolo26s"]
+        cfg = {**self.cfg, **recipe, "dataset": {"root": str(host_dir)}}
         records = detector.predict(cfg, weights, coco, {"classes": card["classes"]}, ids)
         torch.cuda.empty_cache()
         return version, card, images, suggestions(records, self.cfg["suggest"]["threshold"])

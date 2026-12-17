@@ -2,26 +2,47 @@
 # alpha 0.5, as configs/al/udd_yolo26s_cusv2_a050.yaml (D49) without the simulation's dataset,
 # val, budget and W&B settings. The bot sets dataset.root and output_dir. It ships with the bot
 # (package data); its pretrained weights are the runbot.yaml's `weights` (the model store, fetched
-# when first used). Round sizes can be overridden per run.
+# when first used). Round sizes and the detector can be chosen per run.
 dataset:
   root: null  # set by the bot: its image cache
-model:
-  arch: yolo
-  weights: null  # set by the bot: the runbot.yaml's weights.detector (yolo26s.pt, Ultralytics v8.4.0)
-train:  # passed verbatim to Ultralytics model.train(); seed is set from al.seed
-  epochs: 46  # fixed E per round, whatever |L| (D30)
-  patience: 0
-  imgsz: 640
-  batch: 16
-  optimizer: AdamW
-  lr0: 0.001429
-  momentum: 0.9
-  warmup_bias_lr: 0.0
-  deterministic: true
-  workers: 8
-  device: 0
-  val: false  # Ultralytics still validates the final epoch (on L in deployment)
-  plots: false
+detectors:  # the run's `detector` (default yolo26s) gives `model` and `train`; each round records its own
+  yolo26s:
+    model:
+      arch: yolo
+      weights: null  # set by the bot: the runbot.yaml's weights.yolo26s (Ultralytics v8.4.0)
+    train:  # passed verbatim to Ultralytics model.train(); seed is set from al.seed
+      epochs: 46  # fixed E per round, whatever |L| (D30)
+      patience: 0
+      imgsz: 640
+      batch: 16
+      optimizer: AdamW
+      lr0: 0.001429
+      momentum: 0.9
+      warmup_bias_lr: 0.0
+      deterministic: true
+      workers: 8
+      device: 0
+      val: false  # Ultralytics still validates the final epoch (on L in deployment)
+      plots: false
+  rtdetr-l:  # as configs/al/udd_rtdetr-l_random.yaml (D40; recipe D13, D14, D18); not yet run with CUS
+    model:
+      arch: rtdetr
+      weights: null  # set by the bot: the runbot.yaml's weights.rtdetr-l (Ultralytics v8.4.0)
+    train:
+      epochs: 26  # the RT-DETR-l headline E (D18)
+      patience: 0
+      imgsz: 640
+      batch: 4  # the headline recipe's batch (D13); Ultralytics accumulates to nbs=64 either way
+      optimizer: AdamW
+      lr0: 0.0001  # RT-DETR paper recipe (D14)
+      weight_decay: 0.0001
+      momentum: 0.9
+      warmup_bias_lr: 0.0
+      deterministic: true
+      workers: 8
+      device: 0
+      val: false
+      plots: false
 predict:  # permissive predictions on the unlabelled images, saved every round
   conf: 0.001
   max_det: 300
