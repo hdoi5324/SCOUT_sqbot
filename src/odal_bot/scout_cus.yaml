@@ -2,10 +2,10 @@
 # alpha 0.5, as configs/al/udd_yolo26s_cusv2_a050.yaml (D49) without the simulation's dataset,
 # val, budget and W&B settings. The bot sets dataset.root and output_dir. It ships with the bot
 # (package data); its pretrained weights are the runbot.yaml's `weights` (the model store, fetched
-# when first used). Round sizes and the detector can be chosen per run.
+# when first used). Round sizes can be chosen per run.
 dataset:
   root: null  # set by the bot: its image cache
-detectors:  # the run's `detector` (default yolo26s) gives `model` and `train`; each round records its own
+detectors:  # the run's `detector` (yolo26s; not on the run form) gives `model` and `train`; each round records its own
   yolo26s:
     model:
       arch: yolo
@@ -24,7 +24,8 @@ detectors:  # the run's `detector` (default yolo26s) gives `model` and `train`; 
       device: 0
       val: false  # Ultralytics still validates the final epoch (on L in deployment)
       plots: false
-  rtdetr-l:  # as configs/al/udd_rtdetr-l_random.yaml (D40; recipe D13, D14, D18); not yet run with CUS
+  rtdetr-l:  # as configs/al/udd_rtdetr-l_random.yaml (D40; D13, D14, D18). Withdrawn from the run form
+            # (2026-12-17: on 20401, 1.4 boxes per image, it didn't learn; plan); kept so its rounds load
     model:
       arch: rtdetr
       weights: null  # set by the bot: the runbot.yaml's weights.rtdetr-l (Ultralytics v8.4.0)
